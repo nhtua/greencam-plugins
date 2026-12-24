@@ -1,7 +1,7 @@
 # Snowy — GreenCam filter plugin
 
 Date: 2026-12-24
-Status: approved pending review
+Status: approved
 
 ## Intent
 
