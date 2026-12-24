@@ -91,7 +91,10 @@ Params, contiguous indices, all sliders:
 | 2 | `gust` | 0.0–1.0 | 0.5 | strength of intermittent hard blows |
 | 3 | `flake_size` | 0.25–2.0 | 1.0 | flake radius in pixels |
 | 4 | `fall_speed` | 0.0–2.0 | 1.0 | vertical drift |
-| 5 | `landed` | 0.0–1.0 | 0.35 | depth of the rim on the silhouette |
+| 5 | `landed` | 0.0–0.6 | 0.30 | thickness of the rim on the silhouette |
+
+The `landed` range is deliberately capped well below 1.0. It is the only stand-in for accumulation,
+so it should read as a light dusting rather than something that can bury the silhouette.
 
 Uniform struct: 32 B header + six `f32` = 56 B, rounded up to **64 B**.
 
