@@ -123,35 +123,81 @@ fn flake_disc(
     let p = (px - drift) / safe_cell;
     let c = floor(p);
     let f = fract(p);
-    let h = hash2(c + vec2<f32>(seed, seed * 7.31));
-
-    var center = h;
-    // Per-flake sway; the phase comes from the same hash so flakes disagree.
-    center.x = center.x + (sin(t * 2.3 + h.y * 6.2831853) * wiggle_amp) / safe_cell;
-
-    let d = length(f - center);
     let r = clamp(radius / safe_cell, 0.001, 0.45);
+    let wig = wiggle_amp / safe_cell;
+
+    // A flake whose hash lands within `r` of a cell edge spills past that edge,
+    // but the neighbour hashes a *different* flake, so the spilled part is never
+    // drawn and the disc shows up as a half-moon with a straight edge. Testing
+    // the 3x3 neighbourhood and keeping the nearest disc draws every flake whole.
+    // In practice `r` is at most 0.2 of a cell, so the diagonal terms only bite
+    // within a few pixels of a cell corner.
+    var nearest = 1e30;
+    for (var oy = -1; oy <= 1; oy = oy + 1) {
+        for (var ox = -1; ox <= 1; ox = ox + 1) {
+            let off = vec2<f32>(f32(ox), f32(oy));
+            let h = hash2(c + off + vec2<f32>(seed, seed * 7.31));
+            var center = h;
+            // Per-flake sway; the phase comes from the same hash so flakes disagree.
+            center.x = center.x + sin(t * 2.3 + h.y * 6.2831853) * wig;
+            // The neighbour's centre, expressed in this cell's frame.
+            nearest = min(nearest, length(f - center - off));
+        }
+    }
+
     // WGSL leaves smoothstep undefined when edge0 >= edge1, so invert instead.
-    return 1.0 - smoothstep(r * softness, r, d);
+    return 1.0 - smoothstep(r * softness, r, nearest);
 }
 
-// Ambient wind, in pixels. Returned as vec2 so callers add it straight onto a
-// fall-drift vector; .y is always 0 (wind is horizontal).
+// Ambient wind, in pixels of coordinate warp. Returned as vec2 so callers add
+// it straight onto a fall-drift vector; .y is always 0 (wind is horizontal).
 //
-// Both scales are tuned against the 120 px/s fall rate rather than against each
-// other, so wind reads as wind: sway peaks near 0.3x fall speed at the default
-// slider and a full gust near 1.7x. Anything much smaller and the flakes just
-// lean — the horizontal travel is lost under the vertical fall.
+// Gusts are stateless. Tier-1 keeps nothing between frames, so "a gust happened
+// 30 s ago" cannot be stored — instead gust k is placed on a jittered lattice at
+// k * GUST_PERIOD + jitter(k), with jitter hashed from k. Consecutive gaps then
+// land inside roughly 20..60 s with no memory of the previous burst.
+const GUST_PERIOD = 40.0;
+const GUST_RELEASE = 20.0;
+
+// One gust: a horizontal coordinate offset in pixels, shaped as a rise over
+// `dur` then an ease back to zero over GUST_RELEASE.
+//
+// `amp` is derived from a target *velocity* rather than chosen directly, because
+// what the eye reads is the angle of the flake path, not the displacement: the
+// rise travels at amp / dur, so amp = h_peak * dur makes that ratio exact.
+fn gust_one(k: f32, t: f32, gust: f32, fall_rate: f32) -> f32 {
+    let jitter = (hash21(vec2<f32>(k, 17.3)) - 0.5) * 20.0; // +/- 10 s
+    let start = k * GUST_PERIOD + jitter;
+    let dur = 2.0 + hash21(vec2<f32>(k, 41.7)) * 4.0; // 2..6 s
+    // Per-gust strength, hashed so every burst gets its own angle. Expressed as
+    // a multiple of the fall rate so the angle does not drift with the fall
+    // slider: weak (0.15) peaks at 0.59x fall = 60 degrees to the ground, strong
+    // (1.0) at 2.5x fall = 22 degrees, i.e. nearly horizontal.
+    let strength = 0.15 + hash21(vec2<f32>(k, 63.1)) * 0.85;
+    let h_peak = gust * fall_rate * (0.5 + 4.5 * strength);
+    let amp = h_peak * dur;
+
+    let rise = clamp((t - start) / dur, 0.0, 1.0);
+    let release = clamp(1.0 - (t - start - dur) / GUST_RELEASE, 0.0, 1.0);
+    return amp * rise * release;
+}
+
+fn gust_offset(t: f32, gust: f32, fall_rate: f32) -> f32 {
+    let k = floor(t / GUST_PERIOD);
+    // Gust k may start up to 10 s before its own lattice boundary and live at
+    // most dur + GUST_RELEASE = 26 s, so at any instant the active bursts are
+    // exactly k and k+1. Summing only k hides a gust that has not started yet and
+    // then snaps the whole field sideways when the index rolls over — measured
+    // at 939 px in one frame, against 2 px of fall.
+    return gust_one(k, t, gust, fall_rate) + gust_one(k + 1.0, t, gust, fall_rate);
+}
+
 fn wind_envelope(t: f32, wind: f32, gust: f32) -> vec2<f32> {
-    // Two detuned sines, so the beat never quite repeats.
+    // Two detuned sines, so the beat never quite repeats. Peak sway velocity is
+    // ~0.6x the gust's weak end, so a gust still reads as a distinct event.
     let sway = wind * (0.6 * sin(0.37 * t) + 0.4 * sin(0.91 * t + 1.7));
-    // Gust: one carrier, so a burst is never cancelled by an out-of-phase gate.
-    // pow(_, 2) gives a ~4 s blow every ~14 s. The surge only modulates depth —
-    // its 0.55 floor means a gust is always present, never fully absent.
-    let carrier = max(sin(0.45 * t), 0.0);
-    let surge = 0.55 + 0.45 * max(sin(0.09 * t + 0.7), 0.0);
-    let gust_px = gust * carrier * carrier * surge;
-    return vec2<f32>(sway * 180.0 + gust_px * 500.0, 0.0);
+    let fall_rate = uniforms.fall_speed * 120.0;
+    return vec2<f32>(sway * 180.0 + gust_offset(t, gust, fall_rate), 0.0);
 }
 
 // Clumped weight on upward-facing silhouette boundary pixels. `person` is passed
@@ -218,7 +264,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 
     // Near: large, soft, fast, and drawn over the viewer.
     let near_cell = mix(160.0, 88.0, density);
-    let near_r = min(uniforms.flake_size * 9.0, near_cell * 0.45);
+    let near_r = min(uniforms.flake_size * 6.3, near_cell * 0.45);
     let cov_near =
         flake_disc(px, near_cell, near_r, vec2<f32>(windv.x * 1.0, fall * 1.0), t, 53.0,
                    6.0 + 14.0 * uniforms.wind, 0.35);
