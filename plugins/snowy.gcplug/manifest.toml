@@ -1,15 +1,16 @@
-# Snowy — falling snow filter with fake depth.
+# Snowy — Tier-2 interactive falling snow with real silhouette accumulation.
 # Field names mirror the frozen `PluginManifest` schema in manifest.rs exactly.
 id = "snowy"
-version = "1.0.0"
+version = "2.0.0"
 api_version = 1
 name = "Snowy"
 publisher = "Liam Nguyen"
-description = "Snow falls across the frame in three depth layers: behind you, in front of you, and settled on your shoulders. Sways in light wind and blows sideways in gusts."
-released_at = "2026-12-24"
+description = "Snow falls in depth layers, sways in gusts, and accumulates over time on your head and shoulders — sliding and falling off whenever you move."
+released_at = "2026-12-25"
 icon = "assets/icon.png"
-kind = "filter"
+kind = "interactive"
 requires = ["matting"]
+wasm = "plugin.wasm"
 
 [[shaders]]
 name = "snowy"
@@ -18,7 +19,7 @@ entry = "fs_main"
 vertex_entry = "vs_main"
 scale = 1.0
 scope = "All"
-blend = "Replace"
+blend = "SrcOver"
 
 [[params]]
 name = "density"
@@ -64,6 +65,30 @@ max = 2.0
 name = "landed"
 kind = "slider"
 index = 5
-default = 0.3
+default = 0.7
 min = 0.0
-max = 0.6
+max = 1.0
+
+[[params]]
+name = "accumulate_speed"
+kind = "slider"
+index = 6
+default = 1.0
+min = 0.0
+max = 2.0
+
+[[params]]
+name = "melt_speed"
+kind = "slider"
+index = 7
+default = 0.08
+min = 0.0
+max = 1.0
+
+[[params]]
+name = "drop_volume"
+kind = "slider"
+index = 8
+default = 0.5
+min = 0.0
+max = 1.0

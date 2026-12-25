@@ -10,9 +10,9 @@ your plugin directory and the effect appears in GreenCam.
 
 ## Effects
 
-| Effect | What it does | Needs matting? |
-|---|---|---|
-| **Snowy** | Snow falls in three depth layers — behind you, in front of you, and settled on your shoulders. Sways in light wind, blows sideways in gusts. | yes |
+| Effect | Tier | What it does | Needs matting? |
+|---|---|---|---|
+| **Snowy** (`v2.0.0`) | Tier-2 (`interactive`) | Snow falls in depth layers, sways in gusts, and accumulates over time on your head and shoulders — sliding and falling off whenever you move. | yes |
 
 Each effect is independent. Install only the ones you want.
 
@@ -91,10 +91,12 @@ Rules that reject an effect outright:
   `trusted`; it is derived by the host, not by you.
 - `api_version` must be `1` and must match the host's version.
 - `kind = "filter"` allows exactly one shader. `kind = "overlay"` requires at
-  least one asset and zero shaders.
+  least one asset and zero shaders. `kind = "interactive"` (Tier-2) requires
+  `wasm = "plugin.wasm"`, exactly one shader, and no `[[assets]]`.
 - `[[params]]` names are lowercase `[a-z0-9_-]`, and `index` values must be
   contiguous from `0`. Index order defines the uniform layout.
-- Do not write `wasm`. It is reserved and rejected today.
+- Rebuild Tier-2 Wasm plugins from `plugins/wasm-src/` with
+  `./scripts/build-wasm-plugins.sh` (requires the `wasm32-unknown-unknown` target).
 
 ### 3. Write the shader
 
