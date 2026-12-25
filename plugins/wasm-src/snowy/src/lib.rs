@@ -1016,7 +1016,8 @@ fn step_snow(
                 }
             }
 
-            let mut next_bins = state.surfaces[si].bins;
+            let prev_bins = state.surfaces[si].bins;
+            let mut next_bins = prev_bins;
             let mut spill_left_amt = lean_spill_l;
             let mut spill_right_amt = lean_spill_r;
 
@@ -1046,25 +1047,26 @@ fn step_snow(
                 let gn = -(gx * nx + gy * ny);
                 let gt = gx * tx + gy * ty;
 
-                let cur = next_bins[b];
+                let cur = prev_bins[b];
                 let was_sliding = state.surfaces[si].sliding[b];
                 let thresh = if was_sliding { MU_KINETIC } else { MU_STATIC };
                 let should_slide = cur > 0.02 && (gn <= 0.0 || abs_f32(gt) > thresh * gn);
                 state.surfaces[si].sliding[b] = should_slide;
 
-                let mut val = (cur - melt_rate).max(0.0);
+                let mut delta_out = -cur.min(melt_rate);
 
                 // Accumulate on upward-facing bins (reduced when steep/sliding).
                 if accum_rate > 0.0 {
                     let cos_up = (-ny).max(0.0);
                     let stick = if should_slide { 0.25 } else { 1.0 };
-                    val = (val + accum_rate * cos_up.max(0.15) * stick).min(1.0);
+                    delta_out += accum_rate * cos_up.max(0.15) * stick;
                 }
 
-                // Slide downhill when static friction breaks.
-                if should_slide && val > 0.005 {
-                    let move_amt = val * slide_frac;
-                    val -= move_amt;
+                let avail = (cur + delta_out).max(0.0);
+                // Slide downhill symmetrically using `prev_bins` snapshot (no left/right cascade bias).
+                if should_slide && avail > 0.005 {
+                    let move_amt = avail * slide_frac;
+                    next_bins[b] = clamp_f32(next_bins[b] + delta_out - move_amt, 0.0, 1.0);
                     if gt >= 0.0 {
                         if b + 1 < BIN_COUNT {
                             next_bins[b + 1] = (next_bins[b + 1] + move_amt).min(1.0);
@@ -1076,9 +1078,10 @@ fn step_snow(
                     } else {
                         spill_left_amt += move_amt;
                     }
+                } else {
+                    next_bins[b] = clamp_f32(next_bins[b] + delta_out, 0.0, 1.0);
                 }
 
-                next_bins[b] = val;
                 b += 1;
             }
 
@@ -1101,12 +1104,12 @@ fn step_snow(
             if spill_left_amt > 0.025 && drop_volume > 0.01 {
                 let lx = state.surfaces[si].pts_x[0] as f32;
                 let ly = state.surfaces[si].pts_y[0] as f32;
-                state.spawn_clump(lx - 0.5, ly + 0.5, s_vx * 0.45 - 2.5, s_vy * 0.3 + 2.0, spill_left_amt.max(0.45) * (0.4 + 0.6 * drop_volume));
+                state.spawn_clump(lx - 1.2, ly, s_vx * 0.45 - 3.0, s_vy * 0.3 + 2.0, spill_left_amt.max(0.45) * (0.4 + 0.6 * drop_volume));
             }
             if spill_right_amt > 0.025 && drop_volume > 0.01 {
                 let rx = state.surfaces[si].pts_x[pts_len - 1] as f32;
                 let ry = state.surfaces[si].pts_y[pts_len - 1] as f32;
-                state.spawn_clump(rx + 0.5, ry + 0.5, s_vx * 0.45 + 2.5, s_vy * 0.3 + 2.0, spill_right_amt.max(0.45) * (0.4 + 0.6 * drop_volume));
+                state.spawn_clump(rx + 1.2, ry, s_vx * 0.45 + 3.0, s_vy * 0.3 + 2.0, spill_right_amt.max(0.45) * (0.4 + 0.6 * drop_volume));
             }
 
             si += 1;
@@ -1127,8 +1130,10 @@ fn step_snow(
                 if c.amount <= 0.02 || c.y >= GRID_H as f32 || c.x < -1.0 || c.x > GRID_W as f32 {
                     state.clumps[ci].active = false;
                 } else {
-                    let ix = clamp_f32(c.x, 0.0, (GRID_W - 1) as f32) as usize;
-                    let iy = clamp_f32(c.y, 0.0, (GRID_H - 1) as f32) as usize;
+                    // Round to nearest cell center (matches `(c.x + 0.5) / GRID_W` export)
+                    // so left and right edge spills collide symmetrically.
+                    let ix = clamp_f32(c.x + 0.5, 0.0, (GRID_W - 1) as f32) as usize;
+                    let iy = clamp_f32(c.y + 0.5, 0.0, (GRID_H - 1) as f32) as usize;
                     if sil_valid && (sil_rows[iy] & (1u64 << ix)) != 0 {
                         // Deposit onto the matching surface below if present.
                         let mut landed_on_surface = false;
@@ -1682,6 +1687,58 @@ mod tests {
         assert_eq!(step_snow(&mut state, &input, 80, &mut output), 0);
         let after_hole = grid_byte(&output, 32, 12);
         assert!(after_hole >= steady / 2, "expected flicker resistance: {steady} -> {after_hole}");
+    }
+
+    #[test]
+    fn lean_left_and_right_spawn_symmetric_drops() {
+        let count_side_drops = |lean_dx: i32| -> (usize, usize) {
+            let mut state = SnowState::new();
+            let mut output = [0u8; OUTPUT_CAP];
+            let mut input = make_input(1.0 / 60.0, 0.0, 1, 1.0, 0.5, 0.7, 1.0, 0.08);
+            let fill_head = |buf: &mut [u8], dx: i32| {
+                buf[OFF_SIL_GRID..OFF_SIL_GRID + GRID_LEN].fill(0);
+                for y in 7usize..22 {
+                    let cy = y as f32 - 14.0;
+                    let hw = ((49.0 - cy * cy).max(0.0)).sqrt() * 1.1;
+                    let hw = (hw + 0.5) as i32;
+                    let x0 = (32 + dx - hw).max(0) as usize;
+                    let x1 = (32 + dx + hw + 1).min(GRID_W as i32) as usize;
+                    fill_rect(buf, x0, y, x1, y + 1);
+                }
+                for y in 22usize..36 {
+                    let hw = (6 + (y - 22) * 3).min(24);
+                    fill_rect(buf, 32 - hw, y, 32 + hw + 1, y + 1);
+                }
+            };
+            fill_head(&mut input, 0);
+            for i in 0..300 {
+                write_f32_le(&mut input, OFF_TIME_SEC, i as f32 / 60.0);
+                assert_eq!(step_snow(&mut state, &input, 80, &mut output), 0);
+            }
+            let mut left = 0usize;
+            let mut right = 0usize;
+            for i in 0..120 {
+                let dx = ((lean_dx as f32) * (i as f32 / 20.0).min(1.0)) as i32;
+                fill_head(&mut input, dx);
+                write_f32_le(&mut input, OFF_TIME_SEC, 5.0 + i as f32 / 60.0);
+                assert_eq!(step_snow(&mut state, &input, 80, &mut output), 0);
+                let cnt = read_u32_le(&output, WASM_OUTPUT_HEADER_BYTES + DROPS_HEADER_OFFSET) as usize;
+                for d in 0..cnt {
+                    let ux = read_f32_le(&output, WASM_OUTPUT_HEADER_BYTES + DROPS_OFFSET + d * 32);
+                    if ux < 0.5 {
+                        left += 1;
+                    } else {
+                        right += 1;
+                    }
+                }
+            }
+            (left, right)
+        };
+
+        let (ll, lr) = count_side_drops(-6);
+        let (rl, rr) = count_side_drops(6);
+        assert!(ll > 0 && lr == 0, "left lean should drop left only: ({ll}, {lr})");
+        assert!(rr > 0 && rl == 0, "right lean should drop right only: ({rl}, {rr})");
     }
 
     #[test]
