@@ -1,0 +1,13 @@
+[package]
+name = "snowy"
+description = "GreenCam Tier-2 interactive Wasm plugin: falling snow with real silhouette accumulation"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+greencam-wasm-abi = { path = "../greencam-wasm-abi" }

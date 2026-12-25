@@ -1,0 +1,9 @@
+[package]
+name = "greencam-wasm-abi"
+description = "Zero-dependency no_std mirror of GreenCam Tier-2 Wasm guest ABI structs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
