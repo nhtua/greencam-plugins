@@ -1,7 +1,7 @@
 # GreenCam Plugins
 
 Free effects for [GreenCam](https://github.com/nhtua/greencam) — a virtual
-green-backdrop webcam for OBS, Discord, Twitch, YouTuve, Facebook live streaming, 
+green-backdrop webcam for OBS, Discord, Twitch, YouTube, Facebook live streaming, 
 or Zoom, Microsoft Team — plus a worked example of how to write one.
 
 Every effect here is a small folder: a manifest, a WGSL shader, and maybe some
